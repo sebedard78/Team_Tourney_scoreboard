@@ -1,0 +1,294 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Loon Pond Standings TV</title>
+    
+    <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-database-compat.js"></script>
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Roboto+Mono:wght@700&family=Inter:wght@400;700;900&display=swap');
+        
+        body { 
+            font-family: 'Inter', sans-serif; 
+            background: #020617; 
+            color: white; 
+            height: 100vh; 
+            width: 100vw; 
+            overflow: hidden; 
+            margin: 0;
+        }
+
+        /* Landscape specific adjustments */
+        #tv-container {
+            display: flex;
+            height: calc(100vh - 100px); /* Adjust for header and footer */
+            width: 100vw;
+        }
+
+        .final-banner {
+            position: absolute;
+            top: 10px;
+            right: 10px;
+            background: #ef4444;
+            color: white;
+            padding: 2px 10px;
+            font-weight: 900;
+            text-transform: uppercase;
+            font-size: 14px;
+            transform: rotate(5deg);
+            box-shadow: 2px 2px 10px rgba(0,0,0,0.5);
+            border: 2px solid white;
+            z-index: 10;
+        }
+
+        .no-scrollbar::-webkit-scrollbar { display: none; }
+        
+        .standing-row:nth-child(even) { background: rgba(255,255,255,0.03); }
+
+        /* Startup Button to trigger Full Screen */
+        #fs-trigger {
+            position: fixed; inset: 0; background: #020617; z-index: 9999;
+            display: flex; flex-direction: column; align-items: center; justify-content: center;
+        }
+    </style>
+</head>
+<body class="flex flex-col">
+
+    <div id="fs-trigger">
+        <h1 class="text-blue-400 font-black italic text-6xl uppercase mb-8">Loon Pond TV</h1>
+        <button onclick="startTV()" class="bg-blue-600 hover:bg-blue-500 text-white px-12 py-6 rounded-full font-black text-2xl uppercase tracking-widest shadow-2xl">
+            Start Tournament Display
+        </button>
+        <p class="text-slate-500 mt-6 font-mono">Connects to live scoring feed...</p>
+    </div>
+
+    <!-- HEADER -->
+    <header class="h-16 bg-slate-900 border-b border-white/10 flex justify-between items-center px-6 shrink-0">
+        <div class="flex items-center gap-4">
+            <h1 class="text-2xl font-black italic uppercase tracking-tighter text-blue-400">Loon Pond</h1>
+            <div id="current-rd-badge" class="bg-blue-600 px-3 py-1 rounded text-xs font-black uppercase">RD --</div>
+        </div>
+        <div id="live-clock" class="font-mono text-xl text-slate-500 font-bold uppercase">00:00:00</div>
+    </header>
+
+    <!-- MAIN SPLIT CONTENT -->
+    <main id="tv-container">
+        
+        <!-- LEFT: LIVE SCORES (SCROLLS IF NEEDED) -->
+        <section class="w-1/2 border-r border-white/10 flex flex-col p-4 overflow-y-auto no-scrollbar">
+            <h2 class="text-xs font-black uppercase text-slate-500 mb-4 tracking-[0.2em] flex items-center gap-2">
+                <span class="w-2 h-2 bg-red-500 rounded-full animate-pulse"></span> Live Court Status
+            </h2>
+            <div id="live-games-list" class="grid grid-cols-1 gap-4">
+                <!-- Live courts injected here -->
+            </div>
+        </section>
+
+        <!-- RIGHT: LEADERBOARD -->
+        <section class="w-1/2 flex flex-col bg-slate-950/50">
+            <div class="p-4 bg-slate-900/50 flex text-[10px] font-black uppercase text-slate-500 tracking-widest">
+                <div class="w-[10%]">#</div>
+                <div class="w-[45%]">Team Name</div>
+                <div class="w-[15%] text-center">W-L</div>
+                <div class="w-[15%] text-center">Pts</div>
+                <div class="w-[15%] text-right">Rgr %</div>
+            </div>
+            <div id="standings-list" class="flex-1 overflow-y-auto no-scrollbar py-2">
+                <!-- Standing rows injected here -->
+            </div>
+        </section>
+
+    </main>
+
+    <!-- FOOTER: SPOTLIGHT -->
+    <footer class="h-24 bg-blue-700 border-t-4 border-slate-900 shadow-[0_-10px_30px_rgba(0,0,0,0.5)] flex items-center overflow-hidden shrink-0">
+        <div id="ticker-content" class="w-full">
+            <!-- Cycling player stats injected here -->
+        </div>
+    </footer>
+
+    <script>
+        const firebaseConfig = { 
+            apiKey: "AIzaSyC66Kkum1zo-tXtdFDDzjTRryYQODXbfkA", 
+            authDomain: "loonpond-4f41b.firebaseapp.com", 
+            databaseURL: "https://loonpond-4f41b-default-rtdb.firebaseio.com", 
+            projectId: "loonpond-4f41b", 
+            storageBucket: "loonpond-4f41b.firebasestorage.app", 
+            messagingSenderId: "285450331741", 
+            appId: "1:285450331741:web:0ef3d97f1d4149784ecfb4", 
+            measurementId: "G-V09W2KSXEK" 
+        };
+        firebase.initializeApp(firebaseConfig);
+        const dbRef = firebase.database().ref("loonpond_live_v11");
+
+        let state = {};
+        let tickerIdx = 0;
+
+        function startTV() {
+            document.getElementById('fs-trigger').style.display = 'none';
+            if (document.documentElement.requestFullscreen) {
+                document.documentElement.requestFullscreen().catch(()=>{});
+            }
+            if (screen.orientation && screen.orientation.lock) {
+                screen.orientation.lock("landscape").catch(()=>{});
+            }
+        }
+
+        const fmtDec = (v) => v % 1 === 0 ? v : v.toFixed(1);
+
+        dbRef.on("value", (snap) => {
+            const data = snap.val(); if(!data) return;
+            state = data;
+            renderAll();
+        });
+
+        function renderAll() {
+            renderStandings();
+            renderLiveGames();
+            document.getElementById('current-rd-badge').innerText = `RD ${state.rd + 1 || 1}`;
+        }
+
+        function renderLiveGames() {
+            if(!state.games) {
+                document.getElementById('live-games-list').innerHTML = '<p class="text-slate-600 text-center py-20 italic">No games started...</p>';
+                return;
+            }
+
+            let html = "";
+            Object.keys(state.games).forEach(key => {
+                const matchObj = state.games[key];
+                const parts = key.split('-');
+                const roundNum = parseInt(parts[0]);
+                const matchIdx = parseInt(parts[1]);
+                
+                const teamsPair = state.matchups[roundNum][matchIdx];
+                const teamA = state.teams[teamsPair[0]];
+                const teamB = state.teams[teamsPair[1]];
+
+                matchObj.matches.forEach((g, courtOffset) => {
+                    const courtNum = (matchIdx * 3) + 1 + courtOffset;
+                    const isFinal = g.s >= 40;
+                    
+                    // Individual Players on this specific court
+                    const p1 = teamA.players[matchObj.lineup[courtOffset][0]].name;
+                    const p2 = teamB.players[matchObj.lineup[courtOffset][1]].name;
+
+                    html += `
+                    <div class="relative bg-slate-800/40 border border-white/5 rounded-2xl p-4 overflow-hidden shadow-xl flex items-center justify-between">
+                        ${isFinal ? '<div class="final-banner">FINAL</div>' : ''}
+                        
+                        <div class="w-1/2 flex flex-col gap-1 border-r border-white/10 pr-4">
+                            <p class="text-[9px] font-black uppercase text-blue-500 tracking-widest mb-1">Court ${courtNum}</p>
+                            <div class="flex justify-between items-end">
+                                <span class="text-xl font-black uppercase truncate pr-2">${p1}</span>
+                                <span class="text-4xl font-mono font-black text-blue-400 leading-none">${g.p1}</span>
+                            </div>
+                            <p class="text-[10px] text-slate-500 font-bold uppercase tracking-tighter">${g.r1} Rgrs</p>
+                        </div>
+
+                        <div class="w-1/2 flex flex-col gap-1 pl-4">
+                            <div class="flex justify-between items-end">
+                                <span class="text-4xl font-mono font-black text-red-500 leading-none">${g.p2}</span>
+                                <span class="text-xl font-black uppercase truncate pl-2 text-right">${p2}</span>
+                            </div>
+                            <div class="flex justify-between">
+                                <p class="text-[10px] text-slate-500 font-bold uppercase tracking-tighter">${g.r2} Rgrs</p>
+                                <span class="text-[9px] font-black text-slate-600 uppercase tracking-widest mt-2">${g.s}/40 Shoes</span>
+                            </div>
+                        </div>
+                    </div>`;
+                });
+            });
+            document.getElementById('live-games-list').innerHTML = html;
+        }
+
+        function calcStats() {
+            if(!state.teams) return [];
+            let s = state.teams.map(t=>({n:t.name, w:0, l:0, pts:0, rng:0, sh:0}));
+            Object.keys(state.games || {}).forEach(k => {
+                const parts = k.split('-').map(Number);
+                const ti = state.matchups[parts[0]][parts[1]];
+                state.games[k].matches.forEach(g => {
+                    s[ti[0]].pts+=g.p1; s[ti[0]].rng+=g.r1; s[ti[0]].sh+=g.s;
+                    s[ti[1]].pts+=g.p2; s[ti[1]].rng+=g.r2; s[ti[1]].sh+=g.s;
+                    if(g.s>=40) {
+                        if(g.p1>g.p2){ s[ti[0]].w++; s[ti[1]].l++; }
+                        else if(g.p2>g.p1){ s[ti[1]].w++; s[ti[0]].l++; }
+                        else { s[ti[0]].w+=.5; s[ti[1]].w+=.5; s[ti[0]].l+=.5; s[ti[1]].l+=.5; }
+                    }
+                });
+            }); return s;
+        }
+
+        function renderStandings() {
+            const s = calcStats();
+            document.getElementById('standings-list').innerHTML = s.sort((a,b)=>b.w-a.w||b.pts-a.pts).map((t, i) => `
+                <div class="standing-row flex items-center px-4 py-4 leading-none font-black transition-all">
+                    <div class="w-[10%] text-2xl text-slate-700 font-mono">${i+1}</div>
+                    <div class="w-[45%] text-2xl truncate uppercase tracking-tighter">${t.n}</div>
+                    <div class="w-[15%] text-2xl text-center text-blue-500 font-mono">${fmtDec(t.w)}-${fmtDec(t.l)}</div>
+                    <div class="w-[15%] text-2xl text-center font-mono text-white">${t.pts}</div>
+                    <div class="w-[15%] text-2xl text-right text-blue-400 font-mono">${t.sh>0 ? fmtDec(t.rng/t.sh*100) : '0'}%</div>
+                </div>`).join('');
+        }
+
+        function cycleSpotlight() {
+            if(!state.teams || !state.games) return;
+            let players = [];
+            state.teams.forEach((team, teamIdx) => {
+                team.players.forEach((p, playerIdx) => {
+                    let st = { n: p.name, w: 0, l: 0, r: 0, sh: 0 };
+                    Object.keys(state.games).forEach(k => {
+                        const parts = k.split('-').map(Number);
+                        const isT = state.matchups[parts[0]][parts[1]].indexOf(teamIdx);
+                        if(isT !== -1) {
+                            state.games[k].lineup.forEach((pair, gi) => {
+                                const idxInPair = isT === 0 ? pair[0] : pair[1];
+                                if(idxInPair === playerIdx) {
+                                    const g = state.games[k].matches[gi];
+                                    st.r += (isT === 0 ? g.r1 : g.r2);
+                                    st.sh += g.s;
+                                    if(g.s >= 40) {
+                                        const my = (isT === 0 ? g.p1 : g.p2);
+                                        const op = (isT === 0 ? g.p2 : g.p1);
+                                        if(my > op) st.w++; else if(op > my) st.l++; else {st.w+=0.5; st.l+=0.5;}
+                                    }
+                                }
+                            });
+                        }
+                    });
+                    if(st.sh > 0) players.push(st);
+                });
+            });
+
+            if(!players.length) return;
+            const p = players[tickerIdx % players.length]; tickerIdx++;
+
+            document.getElementById('ticker-content').innerHTML = `
+            <div class="flex justify-between items-center w-full px-12 font-black italic">
+                <div class="flex flex-col">
+                    <span class="text-blue-200 uppercase tracking-[0.3em] text-sm opacity-50">Player Spotlight</span>
+                    <span class="text-5xl uppercase tracking-tighter leading-none">${p.n}</span>
+                </div>
+                <div class="flex gap-20 items-end">
+                    <div class="text-center"><p class="text-blue-200 text-xs opacity-50 uppercase tracking-widest">W - L Record</p><p class="text-5xl">${fmtDec(p.w)} - ${fmtDec(p.l)}</p></div>
+                    <div class="text-center"><p class="text-blue-200 text-xs opacity-50 uppercase tracking-widest">Avg Ringer %</p><p class="text-5xl">${fmtDec(p.r/p.sh*100)}%</p></div>
+                </div>
+            </div>`;
+        }
+
+        function updateTime() {
+            document.getElementById('live-clock').innerText = new Date().toLocaleTimeString();
+        }
+
+        setInterval(cycleSpotlight, 7000);
+        setInterval(updateTime, 1000);
+        updateTime();
+
+    </script>
+</body>
+</html>
